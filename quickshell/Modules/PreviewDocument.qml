@@ -6,6 +6,7 @@ import qs.Common
 import qs.Services
 import qs.DCommon.Widgets
 import qs.DCommon.FileBrowser
+import "../Common/PreviewView.js" as PreviewView
 
 Item {
     id: root
@@ -24,6 +25,7 @@ Item {
     property int requestId: 0
     property int blockPage: 0
     property int pendingLocalJump: -1
+    property bool allSelected: false
 
     readonly property int blockPageSize: 300
     readonly property int pageCount: Math.max(1, Math.ceil(blocks.length / blockPageSize))
@@ -75,6 +77,7 @@ Item {
 
     function load() {
         const req = ++requestId;
+        allSelected = false;
         if (path === "") {
             blocks = [];
             outline = [];
@@ -191,9 +194,43 @@ Item {
         docFlick.contentY = Math.max(0, Math.min(maxY, docFlick.contentY + direction * docFlick.height * 0.85));
     }
 
+    function selectAll() {
+        if (blocks.length > 0)
+            allSelected = true;
+    }
+
+    function copyAllText() {
+        PreviewHooks.copyText(PreviewView.blocksToPlainText(blocks), I18n.tr("Copied all text", "toast after copying the whole text of a previewed file"));
+    }
+
+    function copySelectionOrAll(selection) {
+        if (!allSelected && PreviewHooks.copyText(selection ?? "", I18n.tr("Copied", "toast after copying files")))
+            return;
+        copyAllText();
+    }
+
+    function openMenu(source, pointX, pointY, context) {
+        const rows = ctxMenu.contextRows(allSelected ? null : context);
+        if (rows.length > 0)
+            rows.push({
+                "separator": true
+            });
+        rows.push(ctxMenu.selectAllRow(root));
+        rows.push({
+            "label": I18n.tr("Copy all text", "context menu entry copying the whole text of a previewed file"),
+            "icon": "content_copy",
+            "action": () => root.copyAllText()
+        });
+        ctxMenu.present(source, pointX, pointY, rows);
+    }
+
     onPathChanged: reloadTimer.restart()
     onMimeChanged: reloadTimer.restart()
     onRevisionChanged: load()
+
+    PreviewMenu {
+        id: ctxMenu
+    }
 
     Timer {
         id: reloadTimer
@@ -214,6 +251,7 @@ Item {
             readonly property string bType: blockData?.type ?? ""
 
             width: maxWidth
+            host: root
             runs: blockData?.runs
             font.pixelSize: {
                 if (bType !== "heading")
@@ -266,6 +304,7 @@ Item {
                 anchors.leftMargin: Theme.spacingM
                 anchors.rightMargin: Theme.spacingS
                 anchors.topMargin: Theme.spacingS
+                host: root
                 runs: quoteBox.blockData?.runs
                 color: Theme.surfaceVariantText
                 font.pixelSize: Theme.fontSizeMedium
@@ -291,7 +330,7 @@ Item {
             border.width: Theme.outlineWidth
             border.color: Theme.outlineVariant
 
-            TextEdit {
+            PreviewSelectableText {
                 id: codeEdit
 
                 anchors.left: parent.left
@@ -300,14 +339,10 @@ Item {
                 anchors.leftMargin: Theme.spacingM
                 anchors.rightMargin: Theme.spacingM
                 anchors.topMargin: Theme.spacingM
-                readOnly: true
-                selectByMouse: true
+                host: root
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                 text: codeBox.blockData?.text ?? ""
-                color: Theme.surfaceText
-                selectionColor: Theme.primary
-                selectedTextColor: Theme.primaryText
                 font.family: Theme.defaultMonoFontFamily
                 font.pixelSize: Theme.fontSizeSmall
             }
@@ -353,6 +388,7 @@ Item {
 
                     PreviewRichText {
                         width: Math.max(1, listRow.width - listRow.leftPadding - 28)
+                        host: root
                         runs: listRow.modelData.runs
                         font.pixelSize: Theme.fontSizeMedium
                     }
@@ -364,7 +400,9 @@ Item {
     Component {
         id: tableBlockComp
 
-        PreviewTableBlock {}
+        PreviewTableBlock {
+            host: root
+        }
     }
 
     Component {
@@ -384,6 +422,14 @@ Item {
             fillMode: Image.PreserveAspectFit
             asynchronous: true
             smooth: true
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onPressed: mouse => root.openMenu(imgBlock, mouse.x, mouse.y, {
+                        "image": imgBlock.imgSrc
+                    })
+            }
         }
     }
 
@@ -489,6 +535,22 @@ Item {
             contentWidth: width
             contentHeight: docColumn.implicitHeight + Theme.spacingL
             visible: !root.loading && root.errorText === ""
+
+            MouseArea {
+                id: docBackdrop
+
+                width: docFlick.width
+                height: Math.max(docFlick.height, docFlick.contentHeight)
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onPressed: mouse => {
+                    if (mouse.button === Qt.RightButton) {
+                        root.openMenu(docBackdrop, mouse.x, mouse.y, null);
+                        return;
+                    }
+                    root.allSelected = false;
+                    mouse.accepted = false;
+                }
+            }
 
             Column {
                 id: docColumn
